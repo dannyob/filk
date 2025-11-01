@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23.x'
+        cache: true
+
+    - name: Run tests
+      run: make test-all
+
+    - name: Build release binaries
+      run: |
+        # Linux AMD64
+        GOOS=linux GOARCH=amd64 go build -o dist/linux-amd64/filk-make-car ./cmd/filk-make-car
+        GOOS=linux GOARCH=amd64 go build -o dist/linux-amd64/filk-find-sp ./cmd/filk-find-sp
+        GOOS=linux GOARCH=amd64 go build -o dist/linux-amd64/filk-make-deal ./cmd/filk-make-deal
+
+        # Linux ARM64
+        GOOS=linux GOARCH=arm64 go build -o dist/linux-arm64/filk-make-car ./cmd/filk-make-car
+        GOOS=linux GOARCH=arm64 go build -o dist/linux-arm64/filk-find-sp ./cmd/filk-find-sp
+        GOOS=linux GOARCH=arm64 go build -o dist/linux-arm64/filk-make-deal ./cmd/filk-make-deal
+
+        # macOS AMD64
+        GOOS=darwin GOARCH=amd64 go build -o dist/darwin-amd64/filk-make-car ./cmd/filk-make-car
+        GOOS=darwin GOARCH=amd64 go build -o dist/darwin-amd64/filk-find-sp ./cmd/filk-find-sp
+        GOOS=darwin GOARCH=amd64 go build -o dist/darwin-amd64/filk-make-deal ./cmd/filk-make-deal
+
+        # macOS ARM64 (Apple Silicon)
+        GOOS=darwin GOARCH=arm64 go build -o dist/darwin-arm64/filk-make-car ./cmd/filk-make-car
+        GOOS=darwin GOARCH=arm64 go build -o dist/darwin-arm64/filk-find-sp ./cmd/filk-find-sp
+        GOOS=darwin GOARCH=arm64 go build -o dist/darwin-arm64/filk-make-deal ./cmd/filk-make-deal
+
+        # Windows AMD64
+        GOOS=windows GOARCH=amd64 go build -o dist/windows-amd64/filk-make-car.exe ./cmd/filk-make-car
+        GOOS=windows GOARCH=amd64 go build -o dist/windows-amd64/filk-find-sp.exe ./cmd/filk-find-sp
+        GOOS=windows GOARCH=amd64 go build -o dist/windows-amd64/filk-make-deal.exe ./cmd/filk-make-deal
+
+    - name: Create release archives
+      run: |
+        cd dist
+        tar czf filk-linux-amd64.tar.gz -C linux-amd64 .
+        tar czf filk-linux-arm64.tar.gz -C linux-arm64 .
+        tar czf filk-darwin-amd64.tar.gz -C darwin-amd64 .
+        tar czf filk-darwin-arm64.tar.gz -C darwin-arm64 .
+        cd windows-amd64 && zip -r ../filk-windows-amd64.zip . && cd ..
+
+    - name: Generate changelog
+      id: changelog
+      run: |
+        if [ -f CHANGELOG.md ]; then
+          # Extract changelog for this version if it exists
+          echo "changelog<<EOF" >> $GITHUB_OUTPUT
+          echo "See CHANGELOG.md for details" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+        else
+          echo "changelog=Release ${{ github.ref_name }}" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Create Release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          dist/*.tar.gz
+          dist/*.zip
+        body: |
+          ## Filk ${{ github.ref_name }}
+
+          Filecoin onboarding tools for creating CAR files, discovering storage providers, and making deals.
+
+          ### Installation
+
+          Download the archive for your platform, extract it, and add the binaries to your PATH.
+
+          ### Changes
+
+          ${{ steps.changelog.outputs.changelog }}
+        draft: false
+        prerelease: ${{ contains(github.ref, 'rc') || contains(github.ref, 'beta') || contains(github.ref, 'alpha') }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

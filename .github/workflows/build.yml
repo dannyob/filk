@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, develop ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build:
+    name: Build for multiple platforms
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23.x'
+        cache: true
+
+    - name: Build binaries
+      env:
+        GOOS: ${{ matrix.goos }}
+        GOARCH: ${{ matrix.goarch }}
+      run: |
+        mkdir -p dist/${{ matrix.goos }}-${{ matrix.goarch }}
+        go build -o dist/${{ matrix.goos }}-${{ matrix.goarch }}/filk-make-car${{ matrix.goos == 'windows' && '.exe' || '' }} ./cmd/filk-make-car
+        go build -o dist/${{ matrix.goos }}-${{ matrix.goarch }}/filk-find-sp${{ matrix.goos == 'windows' && '.exe' || '' }} ./cmd/filk-find-sp
+        go build -o dist/${{ matrix.goos }}-${{ matrix.goarch }}/filk-make-deal${{ matrix.goos == 'windows' && '.exe' || '' }} ./cmd/filk-make-deal
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: filk-${{ matrix.goos }}-${{ matrix.goarch }}
+        path: dist/${{ matrix.goos }}-${{ matrix.goarch }}/
+        retention-days: 7
