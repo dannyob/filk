@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/dannyob/filk/pkg/database"
 )
 
 // NewMockLotusClient creates a new mock Lotus client for testing
@@ -47,4 +51,27 @@ func (m *MockLotusClient) GetMinerAsk(ctx context.Context, miner string) (*Stora
 		return nil, nil
 	}
 	return ask, nil
+}
+
+// seedMockPool adds mock SPs to pool for testing
+func seedMockPool(db *sql.DB) error {
+	mockSPs := []struct {
+		id    string
+		price float64
+	}{
+		{"f01111", 0.00000003},
+		{"f02222", 0.00000005},
+		{"f03333", 0.00000004},
+		{"f04444", 0.00000006},
+		{"f05555", 0.00000002},
+	}
+
+	for _, sp := range mockSPs {
+		err := database.AddCandidateSP(db, sp.id, sp.price, `["http","graphsync"]`)
+		if err != nil {
+			return fmt.Errorf("failed to seed mock SP %s: %w", sp.id, err)
+		}
+	}
+
+	return nil
 }

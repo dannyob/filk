@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/dannyob/filk/pkg/config"
@@ -36,16 +36,11 @@ func main() {
 filters them by price and capabilities, and saves them to the database
 for use by fil-make-deal.`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    "config",
-				Aliases: []string{"c"},
-				Usage:   "Path to config file",
-				Value:   func() string { path, _ := config.DefaultConfigPath(); return path }(),
-			},
 			&cli.IntFlag{
-				Name:  "min-providers",
-				Usage: "Minimum number of providers to discover",
-				Value: 10,
+				Name:    "number",
+				Aliases: []string{"n"},
+				Usage:   "Number of SPs to return",
+				Value:   5,
 			},
 			&cli.Float64Flag{
 				Name:  "max-price",
@@ -53,14 +48,14 @@ for use by fil-make-deal.`,
 				Value: 0.0000001,
 			},
 			&cli.BoolFlag{
-				Name:  "verified-only",
-				Usage: "Only include providers that support verified deals",
+				Name:  "mock",
+				Usage: "Use mock data for testing",
 				Value: false,
 			},
-			&cli.BoolFlag{
-				Name:  "mock",
-				Usage: "Use mock data instead of querying Lotus (for testing)",
-				Value: false,
+			&cli.StringFlag{
+				Name:  "config",
+				Usage: "Path to config file",
+				Value: "",
 			},
 		},
 		Action: runFindSP,
@@ -73,133 +68,79 @@ for use by fil-make-deal.`,
 }
 
 func runFindSP(c *cli.Context) error {
-	fmt.Printf("🔍 Discovering Filecoin storage providers...\n\n")
+	fmt.Fprintf(os.Stderr, "🔍 Discovering Filecoin storage providers...\n\n")
 
 	// Load config
 	cfg, err := config.LoadConfig(c.String("config"))
 	if err != nil {
-		// If config doesn't exist, use defaults
 		cfg = &config.Config{}
 		cfg.Singularity.Database = os.Getenv("SINGULARITY_DB")
 		if cfg.Singularity.Database == "" {
 			cfg.Singularity.Database = "singularity.db"
 		}
-		cfg.Lotus.API = "https://api.node.glif.io/rpc/v1"
-		cfg.Lotus.Token = os.Getenv("LOTUS_TOKEN")
 	}
 
-	minProviders := c.Int("min-providers")
+	// Parse flags
+	numSPs := c.Int("number")
 	maxPrice := c.Float64("max-price")
-	verifiedOnly := c.Bool("verified-only")
 	useMock := c.Bool("mock")
 
-	fmt.Printf("Configuration:\n")
-	fmt.Printf("  Min providers: %d\n", minProviders)
-	fmt.Printf("  Max price: %.10f FIL/GiB/epoch\n", maxPrice)
-	fmt.Printf("  Verified only: %v\n", verifiedOnly)
-	fmt.Printf("  Lotus API: %s\n", cfg.Lotus.API)
-	if useMock {
-		fmt.Printf("  Mode: MOCK (using test data)\n")
-	}
-	fmt.Printf("\n")
-
-	ctx := context.Background()
-
-	// Create Lotus client
-	var client LotusClientInterface
-	if useMock {
-		client = NewMockLotusClient()
-		fmt.Printf("✓ Using mock Lotus client\n")
-	} else {
-		lotusClient, err := NewLotusClient(cfg.Lotus.API, cfg.Lotus.Token)
-		if err != nil {
-			return fmt.Errorf("failed to create Lotus client: %w", err)
-		}
-		client = lotusClient
-		fmt.Printf("✓ Connected to Lotus API\n")
-	}
-
-	// Get active miners
-	fmt.Printf("📡 Querying active miners...\n")
-	miners, err := client.GetActiveMiners(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get active miners: %w", err)
-	}
-	fmt.Printf("✓ Found %d active miners\n\n", len(miners))
-
-	// Query each miner's ask
-	fmt.Printf("💰 Fetching storage asks...\n")
-	var providers []Provider
-	for i, miner := range miners {
-		if i%10 == 0 && i > 0 {
-			fmt.Printf("  Progress: %d/%d\n", i, len(miners))
-		}
-
-		ask, err := client.GetMinerAsk(ctx, miner)
-		if err != nil {
-			// Skip miners we can't query
-			continue
-		}
-		if ask == nil {
-			continue
-		}
-
-		// Convert ask price to FIL per GiB per epoch
-		pricePerGibEpoch := calculatePricePerGibEpoch(ask.Price, ask.MinPieceSize)
-
-		provider := Provider{
-			ID:                     miner,
-			LastSeen:               time.Now(),
-			AskPricePerGibEpoch:    pricePerGibEpoch,
-			MinPieceSize:           ask.MinPieceSize,
-			MaxPieceSize:           ask.MaxPieceSize,
-			VerifiedDealsSupported: len(ask.VerifiedPrice) > 0,
-			ReputationScore:        0.5, // Default score
-			CreatedAt:              time.Now(),
-			UpdatedAt:              time.Now(),
-		}
-
-		providers = append(providers, provider)
-	}
-	fmt.Printf("✓ Retrieved %d provider asks\n\n", len(providers))
-
-	// Filter by max price
-	fmt.Printf("🔍 Filtering providers...\n")
-	providers = filterByMaxPrice(providers, maxPrice)
-	fmt.Printf("  After price filter: %d providers\n", len(providers))
-
-	// Filter by verified deals support
-	if verifiedOnly {
-		providers = filterByVerifiedOnly(providers, true)
-		fmt.Printf("  After verified filter: %d providers\n", len(providers))
-	}
-
-	// Select top providers by reputation
-	providers = selectTopProviders(providers, minProviders)
-	fmt.Printf("  Selected top %d providers\n\n", len(providers))
-
-	if len(providers) == 0 {
-		return fmt.Errorf("no providers found matching criteria")
-	}
+	fmt.Fprintf(os.Stderr, "Configuration:\n")
+	fmt.Fprintf(os.Stderr, "  Number: %d\n", numSPs)
+	fmt.Fprintf(os.Stderr, "  Max price: %.10f FIL/GiB/epoch\n", maxPrice)
+	fmt.Fprintf(os.Stderr, "\n")
 
 	// Open database
-	dbPath := cfg.Singularity.Database
-	// If it's a Singularity database path, we need to connect to it
-	// But we'll use our own database for FilTools data
-	filToolsDB := dbPath + ".filtools"
+	dbPath := cfg.Singularity.Database + ".filtools"
+	db, err := database.OpenDatabase(dbPath)
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer db.Close()
 
-	fmt.Printf("💾 Saving to database: %s\n", filToolsDB)
-	if err := saveProviders(filToolsDB, providers); err != nil {
-		return fmt.Errorf("failed to save providers: %w", err)
+	// Stage 1: Check pool
+	fmt.Fprintf(os.Stderr, "📋 Stage 1: Checking pool\n")
+	available, err := database.CountAvailableSPs(db, maxPrice)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "  Available: %d candidates\n", available)
+
+	needRefill := available < numSPs
+
+	// Stage 2: Refill if needed
+	if needRefill {
+		fmt.Fprintf(os.Stderr, "\n🔄 Stage 2: Refilling pool\n")
+
+		if useMock {
+			// Seed with mock data
+			fmt.Fprintf(os.Stderr, "  [Mock] Seeding pool with test data\n")
+			if err := seedMockPool(db); err != nil {
+				return err
+			}
+		} else {
+			// TODO: implement real crawl in next task
+			return fmt.Errorf("crawling not yet implemented - use --mock for testing")
+		}
+
+		fmt.Fprintf(os.Stderr, "  ✓ Pool refilled\n")
 	}
 
-	fmt.Printf("\n✅ Successfully discovered %d storage providers\n", len(providers))
-	fmt.Printf("\nTop 5 providers by reputation:\n")
-	for i := 0; i < len(providers) && i < 5; i++ {
-		p := providers[i]
-		fmt.Printf("  %d. %s - Price: %.10f FIL/GiB/epoch, Verified: %v\n",
-			i+1, p.ID, p.AskPricePerGibEpoch, p.VerifiedDealsSupported)
+	// Stage 3: Output
+	fmt.Fprintf(os.Stderr, "\n✅ Stage 3: Selecting SPs\n")
+	sps, err := database.GetAvailableSPs(db, numSPs, maxPrice)
+	if err != nil {
+		return err
 	}
+
+	if len(sps) == 0 {
+		return fmt.Errorf("no SPs available")
+	}
+
+	fmt.Fprintf(os.Stderr, "  Selected: %d SPs\n\n", len(sps))
+
+	// Output to stdout
+	fmt.Println(strings.Join(sps, ","))
 
 	return nil
 }
