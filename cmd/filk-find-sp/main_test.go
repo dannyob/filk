@@ -45,9 +45,9 @@ func TestCLI_RequiredFlags(t *testing.T) {
 		wantFlag string
 	}{
 		{
-			name:     "has min-providers flag",
+			name:     "has number flag",
 			args:     []string{"--help"},
-			wantFlag: "min-providers",
+			wantFlag: "number",
 		},
 		{
 			name:     "has max-price flag",
@@ -55,9 +55,9 @@ func TestCLI_RequiredFlags(t *testing.T) {
 			wantFlag: "max-price",
 		},
 		{
-			name:     "has verified-only flag",
+			name:     "has mock flag",
 			args:     []string{"--help"},
-			wantFlag: "verified-only",
+			wantFlag: "mock",
 		},
 		{
 			name:     "has config flag",
