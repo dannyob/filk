@@ -82,7 +82,10 @@ func createTables(db *sql.DB) error {
 			retrieval_successes INTEGER DEFAULT 0,
 
 			last_crawl_price REAL,
-			last_crawl_protocols TEXT
+			last_crawl_protocols TEXT,
+
+			last_deal_timestamp TIMESTAMP,
+			last_deal_error TEXT
 		)
 	`)
 	if err != nil {
@@ -101,6 +104,39 @@ func createTables(db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS idx_sp_pool_price
 		ON sp_pool(last_crawl_price)
 		WHERE status IN ('candidate', 'active')
+	`)
+	if err != nil {
+		return err
+	}
+
+	// Deals - audit trail of all deal attempts
+	_, err = db.Exec(`
+		CREATE TABLE IF NOT EXISTS deals (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			provider_id TEXT NOT NULL,
+			car_file TEXT NOT NULL,
+			piece_cid TEXT NOT NULL,
+			attempted_at TIMESTAMP NOT NULL,
+			success BOOLEAN NOT NULL,
+			error_message TEXT,
+			FOREIGN KEY (provider_id) REFERENCES sp_pool(provider_id)
+		)
+	`)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_deals_provider
+		ON deals(provider_id)
+	`)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_deals_car
+		ON deals(car_file)
 	`)
 	if err != nil {
 		return err
