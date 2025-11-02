@@ -58,10 +58,19 @@ This creates a CAR (Content Addressable aRchive) file with proper UnixFS directo
 ### Find storage providers
 
 ```bash
-filk-find-sp --size 32GiB --count 5
+# Get 5 SPs (refills pool if needed)
+filk-find-sp
+
+# Custom count and price
+filk-find-sp -n 10 --max-price 0.0000001
+
+# Test mode
+filk-find-sp --mock
 ```
 
-Discovers active storage providers that can handle your piece size.
+Maintains a pool of verified storage provider candidates.
+
+See [cmd/filk-find-sp/README.md](cmd/filk-find-sp/README.md) for details.
 
 ### Make a deal
 
@@ -102,20 +111,20 @@ You can configure the database location via:
 The workflow typically looks like:
 
 ```bash
-# 1. Find and store provider information
-filk-find-sp --min-providers 10 --max-price 0.0000001
-
-# 2. Create a CAR file
+# 1. Create a CAR file
 filk-make-car -o mydata.car /path/to/data/
 
-# 3. Make deals using stored provider data
-filk-make-deal mydata.car
+# 2. Find SPs (manages pool automatically)
+SP_LIST=$(filk-find-sp -n 3)
+
+# 3. Make deals
+filk-make-deal --sp $SP_LIST mydata.car
 ```
 
 The database ensures:
-- **filk-find-sp** stores discovered providers and their reputation scores
-- **filk-make-deal** queries the best providers from the database
-- Deal proposals and status are tracked for monitoring
+- **filk-find-sp** manages an SP candidate pool with lifecycle tracking
+- **filk-make-deal** consumes SPs from the pool and updates their status
+- Deal proposals and retrieval status are tracked for monitoring
 
 ### Database Schema
 
