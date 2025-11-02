@@ -152,3 +152,80 @@ func TestGetAvailableSPs(t *testing.T) {
 		}
 	}
 }
+
+func TestQuerySPsByStatus(t *testing.T) {
+	db, err := OpenDatabase(":memory:")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	defer db.Close()
+
+	// Insert test data
+	_, err = db.Exec(`
+		INSERT INTO sp_pool (provider_id, status, added_at, last_crawl_price)
+		VALUES
+			('f01111', 'active', CURRENT_TIMESTAMP, 0.00000003),
+			('f02222', 'active', CURRENT_TIMESTAMP, 0.00000005),
+			('f03333', 'candidate', CURRENT_TIMESTAMP, 0.00000004),
+			('f04444', 'deal_failed', CURRENT_TIMESTAMP, 0.00000001)
+	`)
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	// Query active only
+	active, err := QuerySPsByStatus(db, []string{"active"}, 10)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(active) != 2 {
+		t.Errorf("expected 2 active SPs, got %d", len(active))
+	}
+
+	// Query active + candidate
+	available, err := QuerySPsByStatus(db, []string{"active", "candidate"}, 10)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(available) != 3 {
+		t.Errorf("expected 3 available SPs, got %d", len(available))
+	}
+
+	// Should not include deal_failed
+	for _, sp := range available {
+		if sp == "f04444" {
+			t.Error("should not include deal_failed SP")
+		}
+	}
+}
+
+func TestQuerySPsByStatus_PriorityOrder(t *testing.T) {
+	db, err := OpenDatabase(":memory:")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	defer db.Close()
+
+	// Insert in random order
+	_, err = db.Exec(`
+		INSERT INTO sp_pool (provider_id, status, added_at, last_crawl_price)
+		VALUES
+			('f01111', 'candidate', CURRENT_TIMESTAMP, 0.00000005),
+			('f02222', 'active', CURRENT_TIMESTAMP, 0.00000003),
+			('f03333', 'candidate', CURRENT_TIMESTAMP, 0.00000004)
+	`)
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	// Query with priority: active first
+	sps, err := QuerySPsByStatus(db, []string{"active", "candidate"}, 10)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	// First result should be active
+	if len(sps) < 1 || sps[0] != "f02222" {
+		t.Errorf("expected first SP to be f02222 (active), got %v", sps)
+	}
+}
