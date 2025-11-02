@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dannyob/filk/pkg/config"
+	"github.com/dannyob/filk/pkg/database"
 	"github.com/urfave/cli/v2"
 )
 
@@ -164,6 +165,14 @@ func runMakeDeal(c *cli.Context) error {
 
 	// Step 4: Create deals
 	fmt.Printf("💼 Creating deals...\n")
+
+	// Open database once
+	db, err := openFilToolsDB(filToolsDB)
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer db.Close()
+
 	successCount := 0
 	for i, provider := range providers {
 		if i >= count {
@@ -171,6 +180,12 @@ func runMakeDeal(c *cli.Context) error {
 		}
 
 		fmt.Printf("  [%d/%d] Provider: %s\n", i+1, count, provider.ID)
+
+		// Mark SP as in_use
+		if err := database.MarkSPInUse(db, provider.ID); err != nil {
+			fmt.Printf("    ⚠️  Failed to mark in_use: %v\n", err)
+			continue
+		}
 
 		deal := DealProposal{
 			CarFile:    carFile,
@@ -182,26 +197,34 @@ func runMakeDeal(c *cli.Context) error {
 		}
 
 		// Propose deal
-		if err := proposeDeal(ctx, deal, useMock); err != nil {
+		err := proposeDeal(ctx, deal, useMock)
+
+		if err != nil {
+			// Mark failure
+			if dbErr := database.MarkSPDealFailure(db, provider.ID, err.Error()); dbErr != nil {
+				fmt.Printf("    ⚠️  Failed to update status: %v\n", dbErr)
+			}
+
+			// Log to deals table
+			if dbErr := database.LogDeal(db, provider.ID, carFile, pieceCID, false, err.Error()); dbErr != nil {
+				fmt.Printf("    ⚠️  Failed to log deal: %v\n", dbErr)
+			}
+
 			fmt.Printf("    ❌ Failed: %v\n", err)
 			continue
 		}
 
-		// Track in database
-		db, err := openFilToolsDB(filToolsDB)
-		if err != nil {
-			fmt.Printf("    ⚠️  Deal proposed but tracking failed: %v\n", err)
-			successCount++
-			continue
+		// Mark success
+		if err := database.MarkSPDealSuccess(db, provider.ID); err != nil {
+			fmt.Printf("    ⚠️  Failed to update status: %v\n", err)
 		}
 
-		if err := createDealOperation(db, carFile, pieceCID, provider.ID); err != nil {
-			fmt.Printf("    ⚠️  Deal proposed but tracking failed: %v\n", err)
-		} else {
-			fmt.Printf("    ✅ Success\n")
+		// Log to deals table
+		if err := database.LogDeal(db, provider.ID, carFile, pieceCID, true, ""); err != nil {
+			fmt.Printf("    ⚠️  Failed to log deal: %v\n", err)
 		}
-		db.Close()
 
+		fmt.Printf("    ✅ Success\n")
 		successCount++
 	}
 
