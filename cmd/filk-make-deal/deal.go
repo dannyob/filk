@@ -39,7 +39,9 @@ type DealProposal struct {
 	Verified   bool
 }
 
-// loadProviders loads providers from the FilTools database
+// loadProviders loads providers from sp_pool
+// Priority: active SPs first, then candidates
+// Excludes: deal_failed, retrieval_failed
 func loadProviders(dbPath string, count int, verifiedOnly bool) ([]Provider, error) {
 	db, err := database.OpenDatabase(dbPath)
 	if err != nil {
@@ -47,53 +49,44 @@ func loadProviders(dbPath string, count int, verifiedOnly bool) ([]Provider, err
 	}
 	defer db.Close()
 
-	query := `
-		SELECT provider_id, last_seen, ask_price_per_gib_epoch,
-		       min_piece_size, max_piece_size, verified_deals_supported,
-		       reputation_score, created_at, updated_at
-		FROM providers
-		WHERE 1=1
-	`
-
-	if verifiedOnly {
-		query += " AND verified_deals_supported = 1"
-	}
-
-	query += " ORDER BY reputation_score DESC"
-
-	if count > 0 {
-		query += fmt.Sprintf(" LIMIT %d", count)
-	}
-
-	rows, err := db.Query(query)
+	// Query by priority: active, then candidate
+	providerIDs, err := loadProvidersFromPool(db, count)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
+	// Convert to Provider structs
 	var providers []Provider
-	for rows.Next() {
-		var p Provider
-		var lastSeen, createdAt, updatedAt string
+	for _, id := range providerIDs {
+		// Get details from sp_pool
+		var price float64
+		var protocols string
+		err := db.QueryRow(`
+			SELECT last_crawl_price, last_crawl_protocols
+			FROM sp_pool WHERE provider_id = ?
+		`, id).Scan(&price, &protocols)
 
-		err := rows.Scan(
-			&p.ID, &lastSeen, &p.AskPricePerGibEpoch,
-			&p.MinPieceSize, &p.MaxPieceSize, &p.VerifiedDealsSupported,
-			&p.ReputationScore, &createdAt, &updatedAt,
-		)
 		if err != nil {
-			return nil, err
+			// Skip if can't load details
+			continue
 		}
 
-		// Parse timestamps
-		p.LastSeen, _ = time.Parse(time.RFC3339, lastSeen)
-		p.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
-		p.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
-
-		providers = append(providers, p)
+		// TODO: verifiedOnly filtering when we have that data
+		providers = append(providers, Provider{
+			ID:                     id,
+			AskPricePerGibEpoch:    price,
+			VerifiedDealsSupported: true, // Assume true for now
+			ReputationScore:        0.5,  // Not used anymore
+		})
 	}
 
 	return providers, nil
+}
+
+// loadProvidersFromPool queries sp_pool for available SPs
+func loadProvidersFromPool(db *sql.DB, count int) ([]string, error) {
+	// Query with priority: active before candidate
+	return database.QuerySPsByStatus(db, []string{"active", "candidate"}, count)
 }
 
 // extractCarMetadata extracts PieceCID and size from CAR file

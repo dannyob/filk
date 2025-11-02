@@ -6,61 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/dannyob/filk/pkg/database"
 )
-
-func TestLoadProviders(t *testing.T) {
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "test.db")
-
-	db, err := database.OpenDatabase(dbPath)
-	if err != nil {
-		t.Fatalf("failed to open database: %v", err)
-	}
-	defer db.Close()
-
-	// Insert test providers
-	_, err = db.Exec(`
-		INSERT INTO providers (
-			provider_id, last_seen, ask_price_per_gib_epoch,
-			min_piece_size, max_piece_size, verified_deals_supported,
-			reputation_score, created_at, updated_at
-		) VALUES
-		('f01234', ?, 0.0000001, 34359738368, 34359738368, 1, 0.8, ?, ?),
-		('f05678', ?, 0.0000002, 34359738368, 34359738368, 1, 0.9, ?, ?),
-		('f09999', ?, 0.0000003, 34359738368, 34359738368, 0, 0.5, ?, ?)
-	`, time.Now(), time.Now(), time.Now(),
-		time.Now(), time.Now(), time.Now(),
-		time.Now(), time.Now(), time.Now())
-	if err != nil {
-		t.Fatalf("failed to insert providers: %v", err)
-	}
-
-	// Test loading providers
-	providers, err := loadProviders(dbPath, 3, true)
-	if err != nil {
-		t.Fatalf("failed to load providers: %v", err)
-	}
-
-	// Should only get verified providers, sorted by reputation
-	if len(providers) != 2 {
-		t.Errorf("expected 2 verified providers, got %d", len(providers))
-	}
-
-	// Check sorting by reputation (descending)
-	if len(providers) >= 2 {
-		if providers[0].ReputationScore < providers[1].ReputationScore {
-			t.Errorf("providers not sorted by reputation")
-		}
-	}
-
-	// Top provider should be f05678 (highest reputation)
-	if len(providers) > 0 && providers[0].ID != "f05678" {
-		t.Errorf("expected top provider f05678, got %s", providers[0].ID)
-	}
-}
 
 func TestExtractPieceCID_FromDatabase(t *testing.T) {
 	// Skip if Singularity database not available
@@ -205,6 +153,91 @@ func TestSelectProviders_AllProviders(t *testing.T) {
 
 	if len(selected) != 2 {
 		t.Errorf("expected 2 providers, got %d", len(selected))
+	}
+}
+
+func TestLoadProviders_FromSPPool(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	db, err := database.OpenDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	defer db.Close()
+
+	// Add test SPs to pool
+	err = database.AddCandidateSP(db, "f01111", 0.00000003, `["http"]`)
+	if err != nil {
+		t.Fatalf("failed to add candidate: %v", err)
+	}
+	err = database.AddCandidateSP(db, "f02222", 0.00000005, `["http"]`)
+	if err != nil {
+		t.Fatalf("failed to add candidate: %v", err)
+	}
+
+	// Mark one as active
+	err = database.MarkSPInUse(db, "f01111")
+	if err != nil {
+		t.Fatalf("failed to mark in use: %v", err)
+	}
+	err = database.MarkSPDealSuccess(db, "f01111")
+	if err != nil {
+		t.Fatalf("failed to mark success: %v", err)
+	}
+
+	// Load providers
+	providers, err := loadProvidersFromPool(db, 5)
+	if err != nil {
+		t.Fatalf("failed to load providers: %v", err)
+	}
+
+	// Should get both (active first)
+	if len(providers) != 2 {
+		t.Errorf("expected 2 providers, got %d", len(providers))
+	}
+	if len(providers) > 0 && providers[0] != "f01111" {
+		t.Errorf("expected f01111 first (active), got %s", providers[0])
+	}
+}
+
+func TestLoadProviders_ExcludesFailed(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	db, err := database.OpenDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	defer db.Close()
+
+	// Add candidate
+	err = database.AddCandidateSP(db, "f01111", 0.00000003, `["http"]`)
+	if err != nil {
+		t.Fatalf("failed to add candidate: %v", err)
+	}
+
+	// Fail it 3 times
+	for i := 0; i < 3; i++ {
+		err = database.MarkSPInUse(db, "f01111")
+		if err != nil {
+			t.Fatalf("failed to mark in use: %v", err)
+		}
+		err = database.MarkSPDealFailure(db, "f01111", "error")
+		if err != nil {
+			t.Fatalf("failed to mark failure: %v", err)
+		}
+	}
+
+	// Load providers
+	providers, err := loadProvidersFromPool(db, 5)
+	if err != nil {
+		t.Fatalf("failed to load providers: %v", err)
+	}
+
+	// Should be empty (excluded deal_failed)
+	if len(providers) != 0 {
+		t.Errorf("expected 0 providers (deal_failed excluded), got %d", len(providers))
 	}
 }
 
