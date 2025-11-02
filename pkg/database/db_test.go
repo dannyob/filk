@@ -37,18 +37,18 @@ func TestOpenDatabase_CreatesTablesIfNotExist(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Verify providers table exists
+	// Verify crawl_results table exists
 	var count int
 	err = db.QueryRow(`
 		SELECT COUNT(*) FROM sqlite_master
-		WHERE type='table' AND name='providers'
+		WHERE type='table' AND name='crawl_results'
 	`).Scan(&count)
 	if err != nil {
 		t.Fatalf("failed to query tables: %v", err)
 	}
 
 	if count != 1 {
-		t.Errorf("expected providers table to exist")
+		t.Errorf("expected crawl_results table to exist")
 	}
 }
 
@@ -63,7 +63,7 @@ func TestOpenDatabase_CreatesAllTables(t *testing.T) {
 	defer db.Close()
 
 	// Verify all 3 tables exist
-	tables := []string{"providers", "retrieval_checks", "deal_operations"}
+	tables := []string{"crawl_results", "sp_pool", "system_cache"}
 	for _, tableName := range tables {
 		var count int
 		err = db.QueryRow(`
@@ -90,14 +90,11 @@ func TestOpenDatabase_CreatesIndexes(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Verify all 6 indexes exist
+	// Verify all 3 indexes exist
 	expectedIndexes := []string{
-		"idx_providers_reputation",
-		"idx_providers_last_seen",
-		"idx_retrieval_checks_deal",
-		"idx_retrieval_checks_provider",
-		"idx_deal_ops_car",
-		"idx_deal_ops_state",
+		"idx_crawl_recent",
+		"idx_sp_pool_status",
+		"idx_sp_pool_price",
 	}
 
 	for _, indexName := range expectedIndexes {
@@ -129,8 +126,8 @@ func TestOpenDatabase_Idempotent(t *testing.T) {
 
 	// Insert test data
 	_, err = db1.Exec(`
-		INSERT INTO providers (provider_id, reputation_score)
-		VALUES ('f01234', 95.5)
+		INSERT INTO sp_pool (provider_id, status, added_at, last_crawl_price)
+		VALUES ('f01234', 'candidate', CURRENT_TIMESTAMP, 0.00000005)
 	`)
 	if err != nil {
 		t.Fatalf("failed to insert test data: %v", err)
@@ -147,23 +144,23 @@ func TestOpenDatabase_Idempotent(t *testing.T) {
 	defer db2.Close()
 
 	// Verify data persists and schema is unchanged
-	var reputationScore float64
+	var price float64
 	err = db2.QueryRow(`
-		SELECT reputation_score FROM providers WHERE provider_id = 'f01234'
-	`).Scan(&reputationScore)
+		SELECT last_crawl_price FROM sp_pool WHERE provider_id = 'f01234'
+	`).Scan(&price)
 	if err != nil {
 		t.Fatalf("failed to query test data: %v", err)
 	}
 
-	if reputationScore != 95.5 {
-		t.Errorf("expected reputation_score=95.5, got %f", reputationScore)
+	if price != 0.00000005 {
+		t.Errorf("expected last_crawl_price=0.00000005, got %f", price)
 	}
 
 	// Verify all tables still exist
 	var tableCount int
 	err = db2.QueryRow(`
 		SELECT COUNT(*) FROM sqlite_master
-		WHERE type='table' AND name IN ('providers', 'retrieval_checks', 'deal_operations')
+		WHERE type='table' AND name IN ('crawl_results', 'sp_pool', 'system_cache')
 	`).Scan(&tableCount)
 	if err != nil {
 		t.Fatalf("failed to count tables: %v", err)
@@ -171,5 +168,129 @@ func TestOpenDatabase_Idempotent(t *testing.T) {
 
 	if tableCount != 3 {
 		t.Errorf("expected 3 tables after second open, got %d", tableCount)
+	}
+}
+
+func TestOpenDatabase_CreatesCrawlResultsTable(t *testing.T) {
+	db, err := OpenDatabase(":memory:")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	defer db.Close()
+
+	// Check table exists
+	var count int
+	err = db.QueryRow(`
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type='table' AND name='crawl_results'
+	`).Scan(&count)
+	if err != nil {
+		t.Fatalf("failed to query tables: %v", err)
+	}
+
+	if count != 1 {
+		t.Errorf("expected crawl_results table to exist")
+	}
+
+	// Check columns
+	rows, err := db.Query("PRAGMA table_info(crawl_results)")
+	if err != nil {
+		t.Fatalf("failed to get table info: %v", err)
+	}
+	defer rows.Close()
+
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, type_ string
+		var notnull, pk int
+		var dflt_value interface{}
+		err := rows.Scan(&cid, &name, &type_, &notnull, &dflt_value, &pk)
+		if err != nil {
+			t.Fatalf("failed to scan column info: %v", err)
+		}
+		columns[name] = true
+	}
+
+	requiredColumns := []string{"provider_id", "crawled_at", "reachable", "ping_ms", "protocols", "ask_price", "multiaddrs"}
+	for _, col := range requiredColumns {
+		if !columns[col] {
+			t.Errorf("expected column %s to exist", col)
+		}
+	}
+}
+
+func TestOpenDatabase_CreatesSPPoolTable(t *testing.T) {
+	db, err := OpenDatabase(":memory:")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	defer db.Close()
+
+	// Check table exists
+	var count int
+	err = db.QueryRow(`
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type='table' AND name='sp_pool'
+	`).Scan(&count)
+	if err != nil {
+		t.Fatalf("failed to query tables: %v", err)
+	}
+
+	if count != 1 {
+		t.Errorf("expected sp_pool table to exist")
+	}
+
+	// Check columns
+	rows, err := db.Query("PRAGMA table_info(sp_pool)")
+	if err != nil {
+		t.Fatalf("failed to get table info: %v", err)
+	}
+	defer rows.Close()
+
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, type_ string
+		var notnull, pk int
+		var dflt_value interface{}
+		err := rows.Scan(&cid, &name, &type_, &notnull, &dflt_value, &pk)
+		if err != nil {
+			t.Fatalf("failed to scan column info: %v", err)
+		}
+		columns[name] = true
+	}
+
+	requiredColumns := []string{"provider_id", "status", "added_at", "deal_attempts", "last_crawl_price"}
+	for _, col := range requiredColumns {
+		if !columns[col] {
+			t.Errorf("expected column %s to exist", col)
+		}
+	}
+}
+
+func TestSPPool_StatusConstraint(t *testing.T) {
+	db, err := OpenDatabase(":memory:")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	defer db.Close()
+
+	// Valid status should work
+	_, err = db.Exec(`
+		INSERT INTO sp_pool (provider_id, status, added_at)
+		VALUES ('f01234', 'candidate', CURRENT_TIMESTAMP)
+	`)
+	if err != nil {
+		t.Fatalf("expected valid status to work, got %v", err)
+	}
+
+	// Invalid status should fail
+	_, err = db.Exec(`
+		INSERT INTO sp_pool (provider_id, status, added_at)
+		VALUES ('f05678', 'invalid_status', CURRENT_TIMESTAMP)
+	`)
+	if err == nil {
+		t.Error("expected invalid status to fail")
 	}
 }
