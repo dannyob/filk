@@ -194,20 +194,6 @@ func proposeDeal(ctx context.Context, deal DealProposal, useMock bool) error {
 	return nil
 }
 
-// createDealOperation records a deal operation in the database
-func createDealOperation(db *sql.DB, carFile string, pieceCID string, providerID string) error {
-	now := time.Now()
-
-	_, err := db.Exec(`
-		INSERT INTO deal_operations (
-			car_file, piece_cid, provider_id, state,
-			started_at, updated_at
-		) VALUES (?, ?, ?, 'pending', ?, ?)
-	`, carFile, pieceCID, providerID, now, now)
-
-	return err
-}
-
 // selectProviders selects providers based on criteria
 func selectProviders(providers []Provider, count int, verifiedOnly bool) []Provider {
 	// Filter by verified support

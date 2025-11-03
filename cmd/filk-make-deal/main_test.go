@@ -71,8 +71,8 @@ func TestCLI_MockMode(t *testing.T) {
 	}
 	defer exec.Command("rm", "fil-make-deal-test").Run()
 
-	// Run with mock flag
-	cmd = exec.Command("./fil-make-deal-test", "--mock", carFile)
+	// Run with mock flag and explicit provider (no database needed)
+	cmd = exec.Command("./fil-make-deal-test", "--mock", "--provider", "f01234", carFile)
 	output, err := cmd.CombinedOutput()
 
 	if err != nil {

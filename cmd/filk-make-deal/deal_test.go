@@ -36,55 +36,6 @@ func TestExtractPieceCID_FromDatabase(t *testing.T) {
 	}
 }
 
-func TestCreateDealOperation(t *testing.T) {
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "test.db")
-
-	db, err := database.OpenDatabase(dbPath)
-	if err != nil {
-		t.Fatalf("failed to open database: %v", err)
-	}
-	defer db.Close()
-
-	// Create a deal operation
-	carFile := "/tmp/test.car"
-	pieceCID := "baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq"
-	providerID := "f01234"
-
-	err = createDealOperation(db, carFile, pieceCID, providerID)
-	if err != nil {
-		t.Fatalf("failed to create deal operation: %v", err)
-	}
-
-	// Verify it was inserted
-	var count int
-	err = db.QueryRow(`
-		SELECT COUNT(*) FROM deal_operations
-		WHERE car_file = ? AND piece_cid = ? AND provider_id = ?
-	`, carFile, pieceCID, providerID).Scan(&count)
-	if err != nil {
-		t.Fatalf("failed to query deal operations: %v", err)
-	}
-
-	if count != 1 {
-		t.Errorf("expected 1 deal operation, got %d", count)
-	}
-
-	// Verify state is 'pending'
-	var state string
-	err = db.QueryRow(`
-		SELECT state FROM deal_operations
-		WHERE car_file = ?
-	`, carFile).Scan(&state)
-	if err != nil {
-		t.Fatalf("failed to query state: %v", err)
-	}
-
-	if state != "pending" {
-		t.Errorf("expected state 'pending', got %s", state)
-	}
-}
-
 func TestProposeDeal_Mock(t *testing.T) {
 	ctx := context.Background()
 
