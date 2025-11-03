@@ -129,32 +129,56 @@ func runMakeDeal(c *cli.Context) error {
 	fmt.Printf("  Piece CID: %s\n", pieceCID)
 	fmt.Printf("  Piece size: %d bytes\n\n", pieceSize)
 
-	// Step 2: Select providers
+	// Step 2: Select providers (stdin > explicit > query pool)
+	var providerIDs []string
 	var providers []Provider
-	if providerArg != "" {
-		// Use specified providers
-		providerIDs := strings.Split(providerArg, ",")
-		fmt.Printf("📋 Using specified providers: %s\n\n", providerArg)
 
-		for _, id := range providerIDs {
-			providers = append(providers, Provider{
-				ID:                     strings.TrimSpace(id),
-				ReputationScore:        0.5,
-				VerifiedDealsSupported: true,
-			})
+	// Try reading from stdin if it's piped
+	stdinUsed := false
+	if !isTerminal(os.Stdin) {
+		fmt.Printf("📋 Reading providers from stdin...\n")
+		var stdinErr error
+		providerIDs, stdinErr = readProvidersFromStdin()
+		if stdinErr == nil && len(providerIDs) > 0 {
+			fmt.Printf("  Received %d providers\n\n", len(providerIDs))
+			stdinUsed = true
 		}
-	} else {
-		// Load from database
-		fmt.Printf("📋 Selecting providers from database...\n")
-		providers, err = loadProviders(filToolsDB, count, verified)
+	}
+
+	if !stdinUsed && providerArg != "" {
+		// Use specified providers
+		fmt.Printf("📋 Using specified providers: %s\n\n", providerArg)
+		providerIDs = strings.Split(providerArg, ",")
+		for i := range providerIDs {
+			providerIDs[i] = strings.TrimSpace(providerIDs[i])
+		}
+	} else if !stdinUsed {
+		// Query from pool
+		fmt.Printf("📋 Selecting providers from pool...\n")
+		db, err := openFilToolsDB(filToolsDB)
+		if err != nil {
+			return fmt.Errorf("failed to open database: %w", err)
+		}
+
+		providerIDs, err = loadProvidersFromPool(db, count)
+		db.Close()
 		if err != nil {
 			return fmt.Errorf("failed to load providers: %w", err)
 		}
-		fmt.Printf("  Selected %d providers\n\n", len(providers))
+		fmt.Printf("  Selected %d providers\n\n", len(providerIDs))
 	}
 
-	if len(providers) == 0 {
+	if len(providerIDs) == 0 {
 		return fmt.Errorf("no providers available")
+	}
+
+	// Convert IDs to Provider structs for compatibility
+	for _, id := range providerIDs {
+		providers = append(providers, Provider{
+			ID:                     id,
+			ReputationScore:        0.5,
+			VerifiedDealsSupported: true,
+		})
 	}
 
 	// Step 3: Convert duration to epochs
