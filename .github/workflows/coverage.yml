@@ -26,7 +26,7 @@ jobs:
         go test -coverprofile=coverage.out -covermode=atomic ./cmd/... ./pkg/... ./internal/...
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v5
       with:
         files: ./coverage.out
         fail_ci_if_error: false
