@@ -72,13 +72,20 @@ Maintains a pool of verified storage provider candidates.
 
 See [cmd/filk-find-sp/README.md](cmd/filk-find-sp/README.md) for details.
 
-### Make a deal
+### Make storage deals
 
 ```bash
-filk-make-deal --sp f01234 mydata.car
+# Query sp_pool automatically
+filk-make-deal mydata.car
+
+# Pipe from filk-find-sp
+filk-find-sp -n 5 | filk-make-deal mydata.car
+
+# Specify providers explicitly
+filk-make-deal --provider f01234,f05678 mydata.car
 ```
 
-Creates a storage deal with the specified provider.
+Creates storage deals with providers. Supports three input modes: stdin pipe, explicit providers, or automatic sp_pool query. See [cmd/filk-make-deal/README.md](cmd/filk-make-deal/README.md) for details.
 
 ## Database and State Management
 
@@ -114,41 +121,43 @@ The workflow typically looks like:
 # 1. Create a CAR file
 filk-make-car -o mydata.car /path/to/data/
 
-# 2. Find SPs (manages pool automatically)
-SP_LIST=$(filk-find-sp -n 3)
+# 2. Find SPs and pipe to deal maker (Unix-style composition)
+filk-find-sp -n 5 | filk-make-deal mydata.car
 
-# 3. Make deals
-filk-make-deal --sp $SP_LIST mydata.car
+# Or: Let filk-make-deal query sp_pool automatically
+filk-make-deal --count 5 mydata.car
 ```
 
 The database ensures:
 - **filk-find-sp** manages an SP candidate pool with lifecycle tracking
 - **filk-make-deal** consumes SPs from the pool and updates their status
-- Deal proposals and retrieval status are tracked for monitoring
+- Deal success/failure updates SP status (3 strikes = deal_failed)
+- Complete audit trail maintained in deals table
 
 ### Database Schema
 
-The database contains three main tables:
+The database contains these main tables:
 
-- **`providers`** - Storage provider metadata
-  - Provider ID, pricing, piece size limits
-  - Reputation scores based on deal success
-  - Last seen timestamps and verified deal support
+- **`sp_pool`** - Storage provider working set with lifecycle tracking
+  - Provider ID, status (candidate/in_use/active/deal_failed)
+  - Deal attempt/success counters
+  - Last crawl price, protocols, timestamps
+  - Threshold-based failure detection (3 strikes)
 
-- **`deal_operations`** - Deal proposal tracking
-  - CAR file, piece CID, provider mappings
-  - Deal state, progress, and upload metrics
-  - Timestamps and error messages
+- **`deals`** - Audit trail of all deal attempts
+  - Provider ID, CAR file, piece CID
+  - Success/failure status and error messages
+  - Attempt timestamps
 
-- **`retrieval_checks`** - Retrieval test results (future)
-  - Provider performance metrics
-  - Time to first byte (TTFB) and speeds
+- **`crawl_results`** - Provider discovery metadata
+  - Reachability, pricing, protocol support
+  - Cached from filk-find-sp crawls
 
 You can inspect the database with standard SQLite tools:
 ```bash
 sqlite3 singularity.db.filtools
-sqlite> SELECT provider_id, reputation_score, last_seen FROM providers;
-sqlite> SELECT car_file, provider_id, state, progress FROM deal_operations;
+sqlite> SELECT provider_id, status, deal_attempts, deal_successes FROM sp_pool;
+sqlite> SELECT provider_id, car_file, success, error_message FROM deals;
 ```
 
 The database uses **WAL mode** for better concurrency, so you may see `.db-wal` and `.db-shm` files alongside the main database file.
